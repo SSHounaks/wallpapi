@@ -203,10 +203,11 @@ export function setWallpaper(path, opts = {}) {
     const {commit = true} = opts;
     const uri = `file://${path}`;
     const bg = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
-    const key = colorSchemeDark() ? 'picture-uri-dark' : 'picture-uri';
     try {
-        if (bg.is_writable(key))
-            bg.set_string(key, uri);
+        for (const key of ['picture-uri', 'picture-uri-dark']) {
+            if (bg.is_writable(key))
+                bg.set_string(key, uri);
+        }
         if (commit)
             Gio.Settings.sync();
         return true;
@@ -249,6 +250,9 @@ export function shearPixbuf(source, skew, border = null) {
     const outW = w + shiftMax * 2;
     const dest = GdkPixbuf.Pixbuf.new(
         GdkPixbuf.Colorspace.RGB, true, 8, outW, h);
+    // Zero the shear margins: they are never covered by the row copies, and
+    // uninitialised memory shows up as black pixels around the cards.
+    dest.fill(0);
 
     const cx = outW / 2;
     const x0 = y => Math.round(cx - w / 2 + skew * (y - h / 2));

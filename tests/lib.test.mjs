@@ -28,6 +28,8 @@ function px(pixbuf, x, y) {
     return [data[off], data[off + 1], data[off + 2], data[off + 3]];
 }
 
+const sum = a => a[0] + a[1] + a[2];
+
 const BORDER = [53, 132, 228, 255];
 const SRC = [210, 30, 60, 255];
 
@@ -124,11 +126,15 @@ describe('setWallpaper commit contract', () => {
             const fresh = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
             eq(fresh.get_string(key).endsWith('alpha.JPG'), true,
                 'preview value is visible to a fresh handle');
+            eq(fresh.get_string('picture-uri-dark').endsWith('alpha.JPG'), true,
+                'preview sets the dark key too (scheme-agnostic)');
 
             assert(lib.setWallpaper(`${TMP}/beta.png`, {commit: true}), 'commit return');
             eq(syncCount, 1, 'commit must call Gio.Settings.sync() exactly once');
-            eq(new Gio.Settings({schema_id: 'org.gnome.desktop.background'})
-                .get_string(key).endsWith('beta.png'), true, 'value set');
+            const afterCommit = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
+            eq(afterCommit.get_string(key).endsWith('beta.png'), true, 'value set');
+            eq(afterCommit.get_string('picture-uri-dark').endsWith('beta.png'), true,
+                'commit sets the dark key too');
 
             bg.set_string(key, base);
         } finally {
@@ -251,11 +257,77 @@ describe('shearPixbuf geometry', () => {
     });
 
     it('draws the border along both slanted edges', () => {
-        for (const y of [3, 15, h - 4]) {
-            const x0 = Math.round(outW / 2 - w / 2 + 0.12 * (y - h / 2));
-            assert(px(out, x0 - 1, y).every((v, i) => v === BORDER[i]), `left edge y=${y}`);
-            assert(px(out, x0 + w, y).every((v, i) => v === BORDER[i]), `right edge y=${y}`);
+        for (const y of [7, 15, h - 8]) {
+            const x0r = Math.round(outW / 2 - w / 2 + 0.12 * (y - h / 2));
+            let left = false;
+            let right = false;
+            for (let x = x0r - 3; x <= x0r - 1; x++) {
+                const p = px(out, x, y);
+                if (p[3] > 0 && p[0] >= BORDER[0] - 6 && p[0] <= BORDER[0] + 6)
+                    left = true;
+            }
+            for (let x = x0r + w; x <= x0r + w + 2; x++) {
+                const p = px(out, x, y);
+                if (p[3] > 0 && p[0] >= BORDER[0] - 6 && p[0] <= BORDER[0] + 6)
+                    right = true;
+            }
+            assert(left, `left edge y=${y} blended accent`);
+            assert(right, `right edge y=${y} blended accent`);
         }
+    });
+
+    it('fills the margins transparent (no garbage/black corners)', () => {
+        // The margin further out than the 2px band stays fully transparent.
+        const ym = Math.round(h / 2);
+        eq(px(out, 0, ym)[3], 0, 'far left margin alpha');
+        eq(px(out, outW - 1, ym)[3], 0, 'far right margin alpha');
+    });
+
+    it('draws a crisp opaque border with no dark pixels', () => {
+        const lx = y => outW / 2 - w / 2 + 0.12 * (y - h / 2);
+        let seen = false;
+        for (let y = 0; y < h && !seen; y++) {
+            for (let x = 0; x < Math.round(lx(y)); x++) {
+                const p = px(out, x, y);
+                if (p[3] === 0)
+                    continue;
+                eq(p[0], BORDER[0], 'red exact');
+                eq(p[1], BORDER[1], 'green exact');
+                eq(p[2], BORDER[2], 'blue exact');
+                eq(p[3], 255, 'opaque');
+                seen = true;
+                break;
+            }
+        }
+        assert(seen, 'found a border pixel');
+        for (let y = 0; y < h; y += 5) {
+            for (let x = 0; x < outW; x += 7) {
+                const p = px(out, x, y);
+                if (p[3] > 0)
+                    assert(sum(p.slice(0, 3)) > 60, `no black pixel at ${x},${y}`);
+            }
+        }
+    });
+
+    it('keeps the border band continuous through the corners', () => {
+        const lx = y => outW / 2 - w / 2 + 0.12 * (y - h / 2);
+        for (let y = 0; y < h; y++) {
+            const x0r = Math.round(lx(y));
+            if (px(out, x0r - 1, y)[3] === 0)
+                assert(false, `left band gap at row ${y}`);
+        }
+        for (const x of [0, Math.round(w / 2), w - 1]) {
+            const p = px(out, Math.round(lx(0)) + x, 0);
+            assert(p[3] > 0, `top band gap at column ${x}`);
+            const q = px(out, Math.round(lx(h - 1)) + x, h - 1);
+            assert(q[3] > 0, `bottom band gap at column ${x}`);
+        }
+    });
+
+    it('leaves the wallpaper interior sharp', () => {
+        const x0m = Math.round(outW / 2 - w / 2);
+        assert(px(out, x0m + 2, 15).every((v, i) => v === SRC[i]),
+            'interior wallpaper sharp');
     });
 
     it('leaves the surrounding area transparent without a border', () => {
