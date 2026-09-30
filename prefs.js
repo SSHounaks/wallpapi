@@ -117,6 +117,94 @@ export default class WallpapiExtensionPreferences extends ExtensionPreferences {
             settings.set_int('picker-theme', themeRow.selected));
         optionsGroup.add(themeRow);
 
+        const videoGroup = new Adw.PreferencesGroup();
+        page.add(videoGroup);
+
+        const videoRow = new Adw.ExpanderRow({
+            title: 'Video wallpapers',
+            subtitle: 'Looking for GStreamer decoders...',
+        });
+        videoGroup.add(videoRow);
+
+        const showVideoRow = new Adw.SwitchRow({
+            title: 'Show video files in the picker',
+            subtitle: 'Requires GStreamer with a video decoder. Nothing is installed for you.',
+        });
+        showVideoRow.active = settings.get_boolean('enable-video');
+        showVideoRow.connect('notify::active', () =>
+            settings.set_boolean('enable-video', showVideoRow.active));
+        videoRow.add_row(showVideoRow);
+
+        const setVideoStatus = () => {
+            const state = settings.get_string('gst-state');
+            const version = settings.get_string('gst-version');
+            const found = state === lib.GST_STATE_READY;
+            videoRow.sensitive = found;
+            if (found) {
+                videoRow.subtitle = version
+                    ? `GStreamer ${version} detected`
+                    : 'GStreamer decoders detected';
+            } else if (state === lib.GST_STATE_MISSING) {
+                videoRow.subtitle =
+                    'no GStreamer video decoder found, so video wallpapers are unavailable';
+            } else {
+                videoRow.subtitle = 'Looking for GStreamer decoders...';
+            }
+        };
+
+        // Cap on playback frame rate. Every decoded frame is uploaded as a
+        // texture, so high frame rates cost real CPU.
+        const capValues = [
+            lib.VIDEO_FPS_CAP_OFF, 24, 30, 60, 120,
+        ];
+        const capRow = new Adw.ComboRow({
+            title: 'Maximum frame rate',
+            subtitle: 'Lower this if video wallpapers make the desktop busy. ' +
+                'Videos are never sped up.',
+        });
+        const capModel = new Gtk.StringList();
+        for (const value of capValues) {
+            capModel.append(value === lib.VIDEO_FPS_CAP_OFF
+                ? 'Follow the video'
+                : `${value} fps`);
+        }
+        capRow.model = capModel;
+        capRow.selected = Math.max(0, capValues.indexOf(
+            settings.get_int('video-max-fps')));
+        capRow.connect('notify::selected', () => {
+            const value = capValues[capRow.selected];
+            if (value !== undefined)
+                settings.set_int('video-max-fps', value);
+        });
+        videoRow.add_row(capRow);
+
+        // How the video is fitted to the screen. Done inside the renderer
+        // window, which is always the size of the monitor.
+        const fitValues = [
+            lib.CONTENT_FIT_CONTAIN, lib.CONTENT_FIT_COVER, lib.CONTENT_FIT_FILL,
+        ];
+        const fitRow = new Adw.ComboRow({
+            title: 'Fill the screen',
+            subtitle: 'Letterbox keeps the whole video, fill crops, ' +
+                'stretch distorts it.',
+        });
+        const fitModel = new Gtk.StringList();
+        for (const value of fitValues)
+            fitModel.append(lib.contentFitLabel(value));
+        fitRow.model = fitModel;
+        fitRow.selected = Math.max(0,
+            fitValues.indexOf(settings.get_int('video-content-fit')));
+        fitRow.connect('notify::selected', () => {
+            const value = fitValues[fitRow.selected];
+            if (value !== undefined)
+                settings.set_int('video-content-fit', value);
+        });
+        videoRow.add_row(fitRow);
+
+        setVideoStatus();
+        settings.connect('changed::gst-state', setVideoStatus);
+        settings.connect('changed::gst-version', setVideoStatus);
+
         const polaroidGroup = new Adw.PreferencesGroup({
             title: 'Polaroid board',
             description: 'Only used by the Polaroid picker style.',

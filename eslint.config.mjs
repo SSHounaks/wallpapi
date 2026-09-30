@@ -23,6 +23,9 @@ export default defineConfig([
             'lib.js',
             'prefs.js',
             'themes.js',
+            'video.js',
+            'renderer.js',
+            'windowfilter.js',
             'tests/**/*.mjs',
             'scripts/**/*.mjs',
         ],
@@ -34,6 +37,9 @@ export default defineConfig([
             },
         },
         rules: {
+            // windowfilter.js replaces shell methods, so `this` inside those
+            // wrappers is the real receiver, not a stray callback.
+            'no-invalid-this': 'off',
             'jsdoc/require-jsdoc': 'off',
             'jsdoc/require-param-description': 'off',
             'jsdoc/require-returns': 'off',

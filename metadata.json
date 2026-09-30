@@ -1,12 +1,12 @@
 {
   "uuid": "wallpapi@shalnark",
   "name": "Wallpapi",
-  "description": "Omarchy-style wallpaper picker: browse a folder of wallpapers as a full-screen carousel of parallelogram cards and press Enter to set your background (light/dark scheme-aware).",
+  "description": "A simple wallpaper picker with style: browse your folder as a full-screen carousel of parallelogram cards and press Enter to set it. Supports still images and live video wallpapers.",
   "shell-version": [
     "50"
   ],
-  "version-name": "1.2.0",
+  "version-name": "1.3.0",
   "settings-schema": "org.gnome.shell.extensions.wallpapi",
   "url": "https://github.com/SSHounaks/wallpapi",
-  "version": 4
+  "version": 5
 }

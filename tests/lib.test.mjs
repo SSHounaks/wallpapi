@@ -237,6 +237,171 @@ describe('framePixbuf', () => {
     });
 });
 
+describe('video content fit', () => {
+    it('labels each option the way the picker shows it', () => {
+        eq(lib.contentFitLabel(lib.CONTENT_FIT_CONTAIN),
+            'Fit inside (letterbox)', 'contain');
+        eq(lib.contentFitLabel(lib.CONTENT_FIT_COVER),
+            'Fill the screen (crop)', 'cover');
+        eq(lib.contentFitLabel(lib.CONTENT_FIT_FILL),
+            'Stretch to fill', 'fill');
+        eq(lib.contentFitLabel(99), 'Fit inside (letterbox)', 'unknown falls back');
+        eq(lib.CONTENT_FIT_NAMES.join(','), 'contain,cover,fill', 'names in order');
+        eq(lib.CONTENT_FIT_OFF, lib.CONTENT_FIT_CONTAIN, 'off means contain');
+    });
+});
+
+describe('video cover fit', () => {
+    const same = (a, b) => a.width === b.width && a.height === b.height;
+
+    it('leaves a matching aspect ratio at the monitor size', () => {
+        assert(same(lib.coverSize(1920, 1080, 1280, 720), {width: 1280, height: 720}),
+            '16:9 into 16:9');
+    });
+
+    it('covers a wider monitor without letterboxing', () => {
+        // 4:3 video on a 16:9 monitor: width is the limit, so it overflows
+        // vertically and the top and bottom are cropped.
+        const fit = lib.coverSize(640, 480, 1920, 1080);
+        assert(same(fit, {width: 1920, height: 1440}), `got ${fit.width}x${fit.height}`);
+    });
+
+    it('covers a taller monitor without letterboxing', () => {
+        // 21:9 video on a 16:9 monitor: width is the limit.
+        const fit = lib.coverSize(2560, 1080, 1920, 1080);
+        assert(same(fit, {width: 2560, height: 1080}), `got ${fit.width}x${fit.height}`);
+    });
+
+    it('scales a small video up to the monitor', () => {
+        assert(same(lib.coverSize(320, 240, 1280, 720), {width: 1280, height: 960}),
+            '4:3 scaled up, cropped left and right');
+    });
+
+    it('falls back to the monitor when the video size is unknown', () => {
+        assert(same(lib.coverSize(0, 0, 1280, 720), {width: 1280, height: 720}),
+            'zero size');
+        assert(same(lib.coverSize(-1, 5, 1280, 720), {width: 1280, height: 720}),
+            'negative size');
+        assert(same(lib.coverSize(640, 480, 0, 0), {width: 0, height: 0}),
+            'no monitor size');
+    });
+});
+
+describe('picker start item', () => {
+    const poster = path => path.endsWith('.mp4') ? `${path}.poster` : null;
+
+    it('opens on a plain wallpaper by exact path', () => {
+        eq(lib.findCurrentIndex(['/a.png', '/b.mp4', '/c.png'], '/c.png', poster),
+            2, 'third entry');
+    });
+
+    it('opens on a video by its poster', () => {
+        eq(lib.findCurrentIndex(['/a.png', '/b.mp4', '/c.png'], '/b.mp4.poster',
+            poster), 1, 'video matched through its poster');
+    });
+
+    it('falls back to the first entry when nothing matches', () => {
+        eq(lib.findCurrentIndex(['/a.png', '/b.png'], '/other.png', poster),
+            -1, 'no match');
+        eq(lib.findCurrentIndex([], '/a.png', poster), -1, 'empty list');
+    });
+
+    it('copes with a missing current wallpaper or no video helper', () => {
+        eq(lib.findCurrentIndex(['/a.png'], null, poster), -1, 'no current');
+        eq(lib.findCurrentIndex(['/a.png', '/b.mp4'], '/b.mp4.poster', null),
+            -1, 'no helper given');
+        eq(lib.findCurrentIndex(['/a.png', '/b.mp4'], '/b.mp4.poster',
+            () => null), -1, 'helper finds nothing');
+        eq(lib.findCurrentIndex(null, '/a.png', poster), -1, 'no list');
+    });
+
+    it('prefers an exact match over a poster match', () => {
+        // A poster path that also happens to be a listed file must not win.
+        const paths = ['/a.png', '/b.mp4.poster'];
+        eq(lib.findCurrentIndex(paths, '/b.mp4.poster',
+            () => '/a.png'), 1, 'exact match wins');
+    });
+});
+
+describe('video gating', () => {
+    const clip = writeTmp('clip.mp4');
+
+    it('caps the frame rate without ever speeding a video up', () => {
+        const us = fps => 1000000 / fps;
+        // Off: the file's own rate is kept, with a hard 120fps ceiling.
+        eq(lib.VIDEO_FPS_CAP_OFF, 0, 'off is zero');
+        eq(lib.maxVideoFps(0), lib.VIDEO_FPS_HARD_LIMIT, 'off means the limit');
+        eq(lib.maxVideoFps(-5), lib.VIDEO_FPS_HARD_LIMIT, 'negative means the limit');
+        eq(lib.maxVideoFps(24), 24, 'cap honoured');
+        eq(lib.maxVideoFps(500), lib.VIDEO_FPS_HARD_LIMIT, 'capped at the limit');
+        eq(lib.effectiveIntervalUs(us(30), 0), us(30), '30fps untouched');
+        eq(lib.effectiveIntervalUs(us(60), 0), us(60), '60fps untouched');
+        eq(lib.effectiveIntervalUs(us(60), 30), us(30), '60fps capped to 30');
+        eq(lib.effectiveIntervalUs(us(24), 60), us(24), 'a cap above the file is ignored');
+        eq(lib.effectiveIntervalUs(us(240), 0), us(120), '240fps held to the limit');
+        eq(lib.effectiveIntervalUs(us(240), 500), us(120), 'a huge cap still limited');
+        // An unknown rate falls back to something modest instead of running flat out.
+        eq(lib.effectiveIntervalUs(0, 0), us(lib.VIDEO_FPS_FALLBACK), 'unknown rate');
+        eq(lib.effectiveIntervalUs(0, 60), us(lib.VIDEO_FPS_FALLBACK),
+            'unknown rate is not sped up by a cap');
+        eq(lib.effectiveIntervalUs(0, 24), us(24), 'unknown rate obeys a low cap');
+        eq(lib.effectiveIntervalUs(-1, 0), us(lib.VIDEO_FPS_FALLBACK), 'negative');
+    });
+
+    it('reports GStreamer usable only with the pipeline elements and a decoder',
+        () => {
+            eq(lib.GST_REQUIRED_ELEMENTS.includes('playbin'), true,
+                'playbin required');
+            eq(lib.GST_DECODER_CANDIDATES.length > 0, true,
+                'decoder candidates listed');
+            const base = [...lib.GST_REQUIRED_ELEMENTS];
+            assert(lib.gstLooksUsable([...base, 'avdec_h264']),
+                'complete with a software decoder');
+            assert(lib.gstLooksUsable([...base, 'vaapih264dec']),
+                'complete with a hardware decoder');
+            assert(!lib.gstLooksUsable(base), 'no decoder at all');
+            assert(!lib.gstLooksUsable(['playbin', 'avdec_h264']),
+                'missing pipeline elements');
+            assert(!lib.gstLooksUsable([]), 'nothing found');
+            assert(!lib.gstLooksUsable(null), 'null');
+        });
+
+    it('parses the GStreamer version string', () => {
+        eq(lib.parseGstVersion('GStreamer 1.28.2'), '1.28.2', 'full');
+        eq(lib.parseGstVersion('1.24'), '1.24.0', 'short');
+        eq(lib.parseGstVersion('1.28'), '1.28.0', 'two parts');
+        eq(lib.parseGstVersion('other'), null, 'unrelated');
+        eq(lib.parseGstVersion(null), null, 'null');
+    });
+
+    it('enables video only when the switch is on and GStreamer is ready', () => {
+        assert(lib.VIDEO_EXTENSIONS.includes('mp4'), 'mp4 listed');
+        eq(lib.GST_STATE_UNKNOWN, 'unknown', 'unknown state');
+        eq(lib.GST_STATE_MISSING, 'missing', 'missing state');
+        eq(lib.GST_STATE_READY, 'ready', 'ready state');
+        assert(lib.videoStateFor(true, lib.GST_STATE_READY), 'ready');
+        assert(!lib.videoStateFor(false, lib.GST_STATE_READY), 'switch off');
+        assert(!lib.videoStateFor(true, lib.GST_STATE_MISSING), 'missing');
+        assert(!lib.videoStateFor(true, lib.GST_STATE_UNKNOWN), 'unknown');
+    });
+
+    it('recognises video paths by their last extension', () => {
+        assert(lib.isVideoPath('/x/a.mp4'), 'mp4');
+        assert(lib.isVideoPath('/x/a.MKV'), 'uppercase');
+        assert(!lib.isVideoPath('/x/a.mp4.png'), 'png wins');
+        assert(!lib.isVideoPath('/x/a.png'), 'png');
+        assert(!lib.isVideoPath('/x/noext'), 'none');
+        assert(!lib.isVideoPath(null), 'null');
+    });
+
+    it('hides video files from the scan unless video is enabled', () => {
+        assert(!lib.scanFolder(TMP, false).includes(clip.get_path()),
+            'hidden by default');
+        assert(lib.scanFolder(TMP, false, {video: true})
+            .includes(clip.get_path()), 'listed when enabled');
+    });
+});
+
 describe('shearPixbuf geometry', () => {
     const w = 40;
     const h = 30;

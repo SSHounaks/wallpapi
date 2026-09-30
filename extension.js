@@ -5,6 +5,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 import GdkPixbuf from 'gi://GdkPixbuf';
+import Gst from 'gi://Gst';
 import Cogl from 'gi://Cogl';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -14,6 +15,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import * as lib from './lib.js';
 import * as themes from './themes.js';
+import * as video from './video.js';
 
 const EXPECTED_HEIGHT = 340;
 const SELECTED_EXTRA_HEIGHT = 150;
@@ -85,7 +87,39 @@ export default class WallpapiExtension extends Extension {
         this._trayChangedId = this._settings.connect(
             'changed::show-tray-icon', this._onTrayIconChanged.bind(this));
 
+        this._player = new video.VideoWallpaper(this._settings);
+        this._videoChangedId = this._settings.connect(
+            'changed::enable-video', () => this._rescan());
         this._setupFileMonitor();
+        this._probeGst();
+    }
+
+    // GStreamer is a library, not a program, so ask it in-process which
+    // elements exist. Nothing here blocks the shell's main loop.
+    _probeGst() {
+        let state = lib.GST_STATE_MISSING;
+        let version = '';
+        try {
+            Gst.init(null);
+            const names = [...lib.GST_REQUIRED_ELEMENTS,
+                ...lib.GST_DECODER_CANDIDATES];
+            const found = names.filter(name =>
+                !!Gst.ElementFactory.find(name));
+            if (lib.gstLooksUsable(found))
+                state = lib.GST_STATE_READY;
+            version = lib.parseGstVersion(Gst.version_string()) ?? '';
+        } catch (e) {
+            lib.logError(e);
+        }
+        this._settings.set_string('gst-version', version);
+        this._settings.set_string('gst-state', state);
+        this._rescan();
+    }
+
+    isVideoEnabled() {
+        return lib.videoStateFor(
+            this._settings.get_boolean('enable-video'),
+            this._settings.get_string('gst-state'));
     }
 
     _onTrayIconChanged() {
@@ -107,6 +141,14 @@ export default class WallpapiExtension extends Extension {
 
 
     disable() {
+        if (this._player) {
+            this._player.stop();
+            this._player = null;
+        }
+        if (this._videoChangedId) {
+            this._settings.disconnect(this._videoChangedId);
+            this._videoChangedId = null;
+        }
         if (this._overlay)
             this._closeOverlay();
 
@@ -461,7 +503,9 @@ export default class WallpapiExtension extends Extension {
         const recursive = this._settings.get_boolean('include-subfolders');
         let paths;
         try {
-            paths = lib.scanFolder(folder, recursive);
+            paths = lib.scanFolder(folder, recursive, {
+                video: this.isVideoEnabled(),
+            });
         } catch (e) {
             lib.logError(e);
             this._folderLabel.text = '';
@@ -484,8 +528,11 @@ export default class WallpapiExtension extends Extension {
             this._sliceActors.push(slice);
         });
 
-        const current = lib.currentWallpaperPath();
-        const currentIndex = current ? paths.indexOf(current) : -1;
+        // A video entry is identified by its poster, since that is what ends
+        // up in picture-uri.
+        const currentIndex = lib.findCurrentIndex(paths,
+            lib.currentWallpaperPath(),
+            path => lib.isVideoPath(path) ? video.posterPathFor(path) : null);
         const startIndex = currentIndex >= 0 ? currentIndex : 0;
 
         this._setFocus(startIndex);
@@ -525,7 +572,9 @@ export default class WallpapiExtension extends Extension {
         if (this._theme.caption &&
                 this._settings.get_boolean('show-file-name')) {
             const label = new St.Label({
-                text: path.split('/').pop(),
+                text: lib.isVideoPath(path)
+                    ? `${path.split('/').pop()} \u00b7 video`
+                    : path.split('/').pop(),
                 style_class: 'wallpapi-caption',
             });
             slice.add_child(label);
@@ -953,7 +1002,7 @@ export default class WallpapiExtension extends Extension {
             GLib.PRIORITY_DEFAULT, 60, () => {
                 this._previewDebounceId = 0;
                 try {
-                    lib.setWallpaper(path, {commit: false});
+                    this._applyPreviewWallpaper(path);
                 } catch (e) {
                     lib.logError(e);
                 }
@@ -1106,8 +1155,28 @@ export default class WallpapiExtension extends Extension {
 
     _loadThumbnail(srcPath, index) {
         try {
+            if (lib.isVideoPath(srcPath)) {
+                if (video.posterExists(srcPath)) {
+                    this._loadPixbufFrom(video.posterPathFor(srcPath), srcPath,
+                        index);
+                } else {
+                    video.extractPosterAsync(srcPath, poster => {
+                        if (poster && this._items[index] === srcPath)
+                            this._loadPixbufFrom(poster, srcPath, index);
+                    });
+                }
+                return;
+            }
+            this._loadPixbufFrom(srcPath, srcPath, index);
+        } catch (e) {
+            lib.logError(e);
+        }
+    }
+
+    _loadPixbufFrom(source, srcPath, index) {
+        try {
             const pixbuf = lib.loadThumbnail(
-                srcPath, (SLICE_WIDTH + SELECTED_EXTRA_WIDTH) * 4,
+                source, (SLICE_WIDTH + SELECTED_EXTRA_WIDTH) * 4,
                 (EXPECTED_HEIGHT + SELECTED_EXTRA_HEIGHT) * 2);
             if (!pixbuf)
                 return;
@@ -1167,9 +1236,37 @@ export default class WallpapiExtension extends Extension {
         if (!path)
             return;
         this._cancelPreview();
-        this._setWallpaper(path);
+        this._applyWallpaper(path);
         this._committed = true;
         this._closeOverlay();
+    }
+
+    _applyWallpaper(path) {
+        if (lib.isVideoPath(path)) {
+            // The poster is a real still wallpaper, so the desktop is never
+            // blank even if the video cannot start.
+            const start = poster => {
+                if (poster)
+                    lib.setWallpaper(poster);
+                this._player.start(path);
+            };
+            if (video.posterExists(path))
+                start(video.posterPathFor(path));
+            else
+                video.extractPosterAsync(path, start);
+            return;
+        }
+        this._player.stop();
+        this._setWallpaper(path);
+    }
+
+    _applyPreviewWallpaper(path) {
+        if (lib.isVideoPath(path)) {
+            if (video.posterExists(path))
+                lib.setWallpaper(video.posterPathFor(path), {commit: false});
+            return;
+        }
+        lib.setWallpaper(path, {commit: false});
     }
 
     _setWallpaper(path) {

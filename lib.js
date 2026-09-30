@@ -31,6 +31,30 @@ export function colorSchemeDark() {
     }
 }
 
+// Where the picker should open.
+//
+// A video wallpaper sets picture-uri to the poster image, because the video
+// itself is drawn by a clone over the background, so the current wallpaper is
+// rarely one of the listed files. For videos the poster is what identifies the
+// entry, so posterPathFor is used to map it back.
+//
+// posterPathFor returns null for anything that is not a video, and may be
+// omitted entirely.
+export function findCurrentIndex(paths, current, posterPathFor) {
+    if (!current || !Array.isArray(paths))
+        return -1;
+    const direct = paths.indexOf(current);
+    if (direct >= 0)
+        return direct;
+    if (!posterPathFor)
+        return -1;
+    for (let index = 0; index < paths.length; index++) {
+        if (posterPathFor(paths[index]) === current)
+            return index;
+    }
+    return -1;
+}
+
 export function currentWallpaperPath() {
     try {
         const settings = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
@@ -46,7 +70,7 @@ export function currentWallpaperPath() {
     }
 }
 
-export function scanFolder(folder, recursive) {
+export function scanFolder(folder, recursive, opts = {}) {
     const paths = [];
     const stack = [expandPath(folder)];
     const visited = new Set();
@@ -83,7 +107,9 @@ export function scanFolder(folder, recursive) {
                 continue;
 
             const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
-            if (IMAGE_EXTENSIONS.includes(ext))
+            const isImage = IMAGE_EXTENSIONS.includes(ext);
+            const isVideo = !!opts.video && VIDEO_EXTENSIONS.includes(ext);
+            if (isImage || isVideo)
                 paths.push(GLib.build_filenamev([dir, name]));
         }
         visited.add(dir);
@@ -215,6 +241,113 @@ export function setWallpaper(path, opts = {}) {
         logError(e);
         return false;
     }
+}
+
+export const VIDEO_EXTENSIONS = [
+    'mp4', 'mkv', 'webm', 'mov',
+    'm4v', 'avi', 'ogv', 'wmv', 'flv',
+];
+
+export const GST_STATE_UNKNOWN = 'unknown';
+export const GST_STATE_MISSING = 'missing';
+export const GST_STATE_READY = 'ready';
+
+// Decoding needs GStreamer with playbin and a software video decoder, so video
+// wallpapers work without any external player being installed.
+export const GST_REQUIRED_ELEMENTS = [
+    'playbin', 'uridecodebin', 'videoconvert', 'appsink',
+];
+// Probed one by one, because the GStreamer registry cannot be listed over GI.
+export const GST_DECODER_CANDIDATES = [
+    'avdec_h264', 'avdec_h265', 'avdec_vp9', 'avdec_vp8', 'avdec_mpeg4',
+    'avdec_mpeg2video', 'av1dec', 'vp8dec', 'vp9dec', 'openh264dec',
+    'vaapih264dec', 'vaapih265dec', 'vaapivp9dec',
+];
+
+export function parseGstVersion(text) {
+    const match = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(text ?? ''));
+    if (!match)
+        return null;
+    return `${match[1]}.${match[2]}.${match[3] ?? '0'}`;
+}
+
+export function gstLooksUsable(foundElements) {
+    const found = new Set(foundElements ?? []);
+    if (!GST_REQUIRED_ELEMENTS.every(element => found.has(element)))
+        return false;
+    return GST_DECODER_CANDIDATES.some(element => found.has(element));
+}
+
+export function videoStateFor(enabled, gstState) {
+    return !!enabled && gstState === GST_STATE_READY;
+}
+
+// Frame pacing. Every decoded frame is uploaded as a whole new texture, so a
+// 4K 60fps wallpaper costs real CPU; the cap lets that be bounded. The cap only
+// ever slows a video down, never speeds it up.
+export const VIDEO_FPS_CAP_OFF = 0;
+export const VIDEO_FPS_FALLBACK = 30;
+export const VIDEO_FPS_HARD_LIMIT = 120;
+
+export function maxVideoFps(capFps) {
+    if (!(capFps > 0))
+        return VIDEO_FPS_HARD_LIMIT;
+    return Math.min(capFps, VIDEO_FPS_HARD_LIMIT);
+}
+
+export function effectiveIntervalUs(fileIntervalUs, capFps) {
+    // An unknown frame rate is treated as modest rather than running flat out.
+    const base = fileIntervalUs > 0 ? fileIntervalUs
+        : 1000000 / VIDEO_FPS_FALLBACK;
+    const limit = 1000000 / maxVideoFps(capFps);
+    return Math.max(base, limit);
+}
+
+// Fit a video into a monitor, keeping its aspect ratio and covering the whole
+// area the way a wallpaper does. Anything that hangs over the edges is meant to
+// be cropped, and the result is centred by the caller.
+//
+// A Clutter.Clone scales whatever it mirrors to fill its own allocation, so the
+// size returned here is what makes the video cover the screen instead of
+// coming out at the video's own size.
+export function coverSize(sourceWidth, sourceHeight, targetWidth, targetHeight) {
+    if (!(targetWidth > 0) || !(targetHeight > 0))
+        return {width: 0, height: 0};
+    if (!(sourceWidth > 0) || !(sourceHeight > 0))
+        return {width: targetWidth, height: targetHeight};
+    const scale = Math.max(targetWidth / sourceWidth, targetHeight / sourceHeight);
+    return {
+        width: Math.round(sourceWidth * scale),
+        height: Math.round(sourceHeight * scale),
+    };
+}
+
+// How the video is fitted inside the renderer window, which is always the size
+// of the monitor. A Clutter.Clone reports the source's paint volume as its own,
+// so the clone must stay the same size as the window and all fitting happens in
+// the widget instead.
+//
+// CONTAIN keeps the whole video and leaves bars, COVER fills the screen and
+// crops, FILL stretches. Hanabi defaults to CONTAIN.
+export const CONTENT_FIT_CONTAIN = 0;
+export const CONTENT_FIT_COVER = 1;
+export const CONTENT_FIT_FILL = 2;
+export const CONTENT_FIT_OFF = 0;
+export const CONTENT_FIT_NAMES = ['contain', 'cover', 'fill'];
+
+export function contentFitLabel(value) {
+    if (value === CONTENT_FIT_COVER)
+        return 'Fill the screen (crop)';
+    if (value === CONTENT_FIT_FILL)
+        return 'Stretch to fill';
+    return 'Fit inside (letterbox)';
+}
+
+export function isVideoPath(path) {
+    const name = String(path ?? '');
+    if (!name.includes('.'))
+        return false;
+    return VIDEO_EXTENSIONS.includes(name.split('.').pop().toLowerCase());
 }
 
 export function logError(e) {

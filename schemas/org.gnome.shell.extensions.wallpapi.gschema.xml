@@ -51,6 +51,41 @@
       <summary>Show icon in the top panel</summary>
       <description>Whether the tray icon that opens the wallpaper picker is shown in the top panel.</description>
     </key>
+    <key name="enable-video" type="b">
+      <default>false</default>
+      <summary>Show video wallpapers</summary>
+      <description>Show video files from the wallpaper folder in the picker. Needs GStreamer with a video decoder; the extension never installs anything for you.</description>
+    </key>
+
+    <key name="video-content-fit" type="i">
+      <default>0</default>
+      <range min="0" max="2"/>
+      <summary>How a video is fitted to the screen</summary>
+      <description>0 fits the whole video inside the screen and leaves bars, 1 fills the screen and crops the overhang, 2 stretches the video to fill. The renderer window is always the size of the monitor, so this is done inside the window rather than by scaling.</description>
+    </key>
+    <key name="video-max-fps" type="i">
+      <default>0</default>
+      <range min="0" max="120"/>
+      <summary>Upper limit on video playback frame rate</summary>
+      <description>0 follows the frame rate each video declares. Any other value caps playback, because every decoded frame is uploaded as a texture and high frame rates cost CPU. Capping never speeds a video up, and no video is ever played faster than 120fps.</description>
+    </key>
+    <key name="gst-state" type="s">
+      <choices>
+        <choice value="unknown"/>
+        <choice value="missing"/>
+        <choice value="ready"/>
+      </choices>
+      <default>'unknown'</default>
+      <summary>GStreamer detection state</summary>
+      <description>Result of the last GStreamer probe. Internal, written by the extension.</description>
+    </key>
+
+    <key name="gst-version" type="s">
+      <default>''</default>
+      <summary>Detected GStreamer version</summary>
+      <description>Version string of the GStreamer library in use. Internal.</description>
+    </key>
+
     <key name="show-file-name" type="b">
       <default>true</default>
       <summary>Show file names on image items</summary>

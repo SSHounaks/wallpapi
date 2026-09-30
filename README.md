@@ -1,11 +1,12 @@
 # Wallpapi
 
-An Omarchy-style wallpaper picker for GNOME Shell 50 (Ubuntu 26.04 era).
+A simple wallpaper picker with style for GNOME Shell 50 (Ubuntu 26.04 era).
 Press the shortcut and browse your wallpapers as a cinematic, full-screen
 carousel — every card is a uniform vertical parallelogram, the focused
 wallpaper grows taller and wider, and neighbouring cards fan out so they
 stay visible. Press Enter to set the selected wallpaper (scheme-aware:
 it picks `picture-uri` or `picture-uri-dark` to match your light/dark mode).
+Still images and video both work; videos play as live wallpapers.
 
 ## Features
 
@@ -25,12 +26,25 @@ it picks `picture-uri` or `picture-uri-dark` to match your light/dark mode).
 - Disk thumbnail cache: scaled thumbnails are cached in
   `~/.cache/wallpapi/thumbnails` keyed by file identity, so reopening the
   picker is instant. (Tests redirect it with `WALLPAPI_CACHE`.)
+- Alternative picker styles: character-select, polaroid board and comic-strip
+  layouts, alongside the default carousel.
+- Live video wallpapers: pick any video in the folder and it plays behind the
+  desktop icons. A separate GStreamer/GTK4 process decodes the frames and the
+  shell mirrors its window into the background, so the desktop stays fully
+  interactive. No external player is required — only GStreamer with a video
+  decoder, which GNOME already ships. Playback respects the video's own frame
+  rate, and a frame-rate cap plus letterbox/crop/stretch fit are in
+  preferences.
 
 ## Requirements
 
 - GNOME Shell `50` (gjs 1.88+)
 - `gir1.2-gexiv2` / standard GNOME desktop (shown indicator requires a running
   GNOME session)
+- Video wallpapers only: GStreamer with a video decoder (`playbin` plus
+  `avdec_*`/`vaapi*`/`v4l2*`/`vp8`/`vp9`/`av1`). Present on a standard GNOME
+  install; the video section stays hidden if it is missing. Nothing is
+  installed for you.
 
 ## Install
 
@@ -99,6 +113,14 @@ make lint         # code-smell scan (syntax, tabs, trailing ws, long lines,
   `.opencode/skills/wallpapi-dev/SKILL.md`); gjs's built-in `--coverage`
   is unreliable in gjs 1.88 and is not used.
 - `make check` runs everything and exits non-zero on the first failing step.
+
+## Credits
+
+- The live-video-wallpaper *idea* — decoding in a separate process and mirroring
+  that window into the background — comes from
+  [Hanabi](https://github.com/jeffshee/gnome-ext-hanabi) by James Ye. Hanabi is
+  GPL-3.0; it is a GPL project, so its source was read as a reference. No code
+  from it was copied, and this extension is MIT.
 
 ## License
 

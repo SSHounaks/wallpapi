@@ -141,7 +141,7 @@ for (const file of files) {
     ]);
     const stripped = strip(code);
     const bare = new Set();
-    if (['extension.js', 'lib.js', 'prefs.js', 'themes.js'].includes(rel)) {
+    if (['extension.js', 'lib.js', 'prefs.js', 'themes.js', 'video.js', 'windowfilter.js', 'renderer.js'].includes(rel)) {
         const re = /[A-Za-z_$][\w$]*/g;
         let m;
         while ((m = re.exec(stripped)) !== null) {
@@ -172,7 +172,7 @@ for (const file of files) {
         }
     }
 
-    if (['extension.js', 'lib.js', 'prefs.js', 'themes.js'].includes(rel)) {
+    if (['extension.js', 'lib.js', 'prefs.js', 'themes.js', 'video.js', 'windowfilter.js'].includes(rel)) {
         const [, , errs] = GLib.spawn_sync(
             ROOT, ['gjs', '-m', file], null,
             GLib.SpawnFlags.SEARCH_PATH, null);
